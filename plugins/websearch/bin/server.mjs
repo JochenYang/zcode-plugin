@@ -30,13 +30,17 @@ import { pathToFileURL } from 'node:url';
 
 // Reported in the MCP handshake; tests/test-server.py asserts it equals the
 // version in the manifest.
-const VERSION = '0.2.0';
+const VERSION = '0.2.1';
 
 const ENGINE_IDS = ['anysearch', 'exa', 'parallel', 'bing'];
 
 // Engines this plugin used to have. They are named here only so that a setup
-// which still relies on one is told, instead of being quietly rerouted.
+// which still relies on one is told, instead of being quietly rerouted. The
+// version named in that message is the one that removed them, not the current
+// one: the message used to take VERSION, and read "since 0.2.1" after a release
+// that touched nothing here.
 const RETIRED_ENGINES = ['searxng'];
+const RETIRED_IN = '0.2.0';
 
 const DEFAULTS = {
   mode: 'fallback',                                        // fallback | rotate
@@ -204,7 +208,7 @@ function retiredEngineWarning(source, config) {
   const route = active.length > 0
     ? `本次按 ${active.join(' / ')} 的顺序搜索`
     : '其余引擎都被禁用，没有可用的引擎';
-  return `配置里的 ${RETIRED_ENGINES.join('、')} 引擎自 ${VERSION} 起已移除（${reasons.join('，')}），${route}；`
+  return `配置里的 ${RETIRED_ENGINES.join('、')} 引擎自 ${RETIRED_IN} 起已移除（${reasons.join('，')}），${route}；`
     + '请把 order 改成要用的引擎，并删掉 searxngInstances';
 }
 
@@ -1058,7 +1062,19 @@ export async function callTool(name, args, locale) {
 /* ------------------------------------------------------------- mcp server */
 
 const SERVER_INFO = { name: 'websearch', version: VERSION };
-const DEFAULT_PROTOCOL = '2024-11-05';
+// The MCP protocol revisions this server speaks, newest first. A client is answered with the
+// revision it asked for when it is one of these, and otherwise with the newest: the spec
+// (2025-06-18, Protocol Revision) says so, and echoing a revision not implemented would promise
+// the client features this server has not (the first version echoed whatever came, so a client
+// offering 2025-11-25 or the stateless 2026-07-28 was told it was understood). The tools wire
+// this server uses has been the same since 2024-11-05; 2025-06-18 is the newest it was read
+// against. A `server/discover` probe (2026-07-28) gets the unknown-method error below, which
+// is how a legacy server is told apart from a modern one.
+export const PROTOCOL_VERSIONS = Object.freeze(['2025-06-18', '2025-03-26', '2024-11-05']);
+
+export function negotiatedVersion(requested) {
+  return PROTOCOL_VERSIONS.includes(requested) ? requested : PROTOCOL_VERSIONS[0];
+}
 
 let pendingRequests = 0;
 
@@ -1087,7 +1103,7 @@ export async function handleMessage(message) {
       jsonrpc: '2.0',
       id,
       result: {
-        protocolVersion: (params && params.protocolVersion) || DEFAULT_PROTOCOL,
+        protocolVersion: negotiatedVersion(params && params.protocolVersion),
         capabilities: { tools: { listChanged: false } },
         serverInfo: SERVER_INFO
       }

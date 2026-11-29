@@ -27,6 +27,20 @@ const ERROR_CODES = {
   INTERNAL: -32603,
 };
 
+// The MCP protocol revisions this server speaks, newest first. A client is answered with the
+// revision it asked for when it is one of these, and otherwise with the newest: the spec
+// (2025-06-18, Protocol Revision) says so, and echoing a revision not implemented would promise
+// the client features this server has not (the first version echoed whatever came, so a client
+// offering 2025-11-25 or the stateless 2026-07-28 was told it was understood). The tools wire
+// this server uses has been the same since 2024-11-05; 2025-06-18 is the newest it was read
+// against. A `server/discover` probe (2026-07-28) gets the unknown-method error below, which
+// is how a legacy server is told apart from a modern one.
+export const PROTOCOL_VERSIONS = Object.freeze(['2025-06-18', '2025-03-26', '2024-11-05']);
+
+export function negotiatedVersion(requested) {
+  return PROTOCOL_VERSIONS.includes(requested) ? requested : PROTOCOL_VERSIONS[0];
+}
+
 const COLOURS = ['base', 'surface', 'text', 'accent', 'border'];
 const colourProperties = Object.fromEntries(COLOURS.map((name) => [name, { type: 'string', description: `${name} colour, like #14181f` }]));
 const colourSet = {
@@ -146,7 +160,7 @@ export function createServer({ tools = TOOLS, onCall = callTool } = {}) {
       switch (method) {
         case 'initialize':
           return reply(id, {
-            protocolVersion: typeof params.protocolVersion === 'string' ? params.protocolVersion : '2024-11-05',
+            protocolVersion: negotiatedVersion(params.protocolVersion),
             capabilities: { tools: {} },
             serverInfo: { name: 'appearance', version: PLUGIN_VERSION },
           });

@@ -65,7 +65,7 @@
     },
     {
       "name": "websearch",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "description": "Multi-engine web search for ZCode as a zero-dependency MCP server: AnySearch, Exa, Parallel and Bing chained with automatic fallback, plus a static page reader. Every engine works without a key. Configuration (engine order, per-engine keys) is websearch.json inside the plugin data folder — created automatically on first use, and the tools report its exact path, so just ask the model for the websearch config location.",
       "author": {
         "name": "JochenYang"
@@ -108,7 +108,7 @@
     },
     {
       "name": "codegraph",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "description": "Local code graph for ZCode as a zero-dependency MCP server: tree-sitter index of 35 languages kept in SQLite under the plugin data folder, exposed through codegraph_status, codegraph_lookup (symbol search, callers, callees, impact, outline, import cycles, affected tests) and codegraph_map, so the model reads exact line ranges instead of grepping and reading whole files. The index is built or refreshed silently when a session opens; SessionStart, UserPromptSubmit and PostToolUse hooks tell the model when the graph is ready and when to use it. No network, no telemetry.",
       "author": {
         "name": "JochenYang"
@@ -129,7 +129,7 @@
     },
     {
       "name": "appearance",
-      "version": "0.2.5",
+      "version": "0.2.6",
       "description": "Background pictures or videos and colour skins for the ZCode desktop window, whole page or conversation area only, with tint, blur and rotation. ZCode gives plugins no way to restyle the app itself, so an external launcher (plugins/appearance/bin/launch.mjs) starts ZCode with its debugging channel and injects the styles; start ZCode from the launcher after quitting it completely. A view in the side pane changes every setting at once; /appearance does the same from the conversation; the settings live in ~/.zcode/appearance/config.json.",
       "author": {
         "name": "JochenYang"

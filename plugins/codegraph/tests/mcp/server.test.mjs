@@ -26,6 +26,21 @@ test('initialize echoes the protocol version and carries instructions', async ()
   assert.ok(res.result.instructions.includes('codegraph_lookup'));
 });
 
+test('initialize names the revision implemented, not whatever the client offers', async () => {
+  // The spec (2025-06-18, Protocol Revision): answer the requested revision when supported,
+  // otherwise the newest one that is. ZCode's client offers 2025-11-25 today and the stateless
+  // 2026-07-28 is coming; echoed, either would promise what this server has not implemented.
+  const offered = async (protocolVersion) => (await send(makeServer(), { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion, capabilities: {}, clientInfo: { name: 't', version: '0' } } })).result.protocolVersion;
+  assert.equal(await offered('2025-06-18'), '2025-06-18');
+  assert.equal(await offered('2025-03-26'), '2025-03-26');
+  assert.equal(await offered('2025-11-25'), '2025-06-18');
+  assert.equal(await offered('2026-07-28'), '2025-06-18');
+  assert.equal(await offered(undefined), '2025-06-18');
+  // A modern client's era probe gets the unknown-method error: the sign of a legacy server.
+  const probe = await send(makeServer(), { jsonrpc: '2.0', id: 1, method: 'server/discover', params: {} });
+  assert.equal(probe.error.code, -32601);
+});
+
 test('notifications produce no output', async () => {
   const server = makeServer();
   assert.equal(await server.handleLine(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })), null);

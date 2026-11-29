@@ -24,6 +24,23 @@ describe('protocol', () => {
     for (const tool of list.result.tools) assert.equal(tool.inputSchema.additionalProperties, false);
   });
 
+  it('names the protocol revision it implements, not whatever the client offers', async () => {
+    // The spec (2025-06-18, Protocol Revision): answer the requested revision when it is
+    // supported, otherwise the newest one that is. ZCode's client offers 2025-11-25 today, and
+    // the stateless 2026-07-28 is coming; echoed, either would be a promise this server has
+    // not kept. The tools wire is the same from 2024-11-05 on.
+    const offered = async (protocolVersion) => (await call({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion } })).result.protocolVersion;
+    assert.equal(await offered('2025-06-18'), '2025-06-18', 'the newest: echoed');
+    assert.equal(await offered('2025-03-26'), '2025-03-26', 'an older one this server speaks: echoed');
+    assert.equal(await offered('2025-11-25'), '2025-06-18', 'newer than implemented: the newest implemented');
+    assert.equal(await offered('2026-07-28'), '2025-06-18', 'the stateless revision: the newest implemented');
+    assert.equal(await offered(undefined), '2025-06-18', 'none offered');
+    // A modern client's era probe (2026-07-28) gets the unknown-method error, which is how it
+    // tells a legacy server from a modern one and falls back to the handshake above.
+    const probe = await call({ jsonrpc: '2.0', id: 1, method: 'server/discover', params: {} });
+    assert.equal(probe.error.code, -32601);
+  });
+
   it('answers ping, stays silent on notifications, and reports what it cannot parse', async () => {
     const server = createServer();
     assert.deepEqual(JSON.parse(await server.handleLine('{"jsonrpc":"2.0","id":7,"method":"ping"}')).result, {});

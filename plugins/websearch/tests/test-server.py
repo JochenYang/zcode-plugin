@@ -73,6 +73,9 @@ def offline():
         {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "web_search", "arguments": {}}},
         {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "fetch_page", "arguments": {"url": "ftp://x"}}},
         {"jsonrpc": "2.0", "id": 6, "method": "unknown/method"},
+        {"jsonrpc": "2.0", "id": 7, "method": "initialize",
+         "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "test", "version": "0"}}},
+        {"jsonrpc": "2.0", "id": 8, "method": "server/discover", "params": {}},
     ], env=env)
     check("server exits cleanly", proc.returncode == 0, proc.stderr.strip()[:120])
 
@@ -88,6 +91,17 @@ def offline():
     reported = init["result"]["serverInfo"].get("version") if init else None
     check("initialize reports the manifest version", reported == manifest["version"], f"{reported} vs {manifest['version']}")
     check("initialize echoes the protocol version", bool(init) and init["result"]["protocolVersion"] == "2024-11-05")
+    # The spec (2025-06-18, Protocol Revision): a revision the server does not implement is
+    # answered with the newest one it does, never echoed. ZCode's client offers 2025-11-25 today;
+    # the stateless 2026-07-28 is coming. Its era probe gets the unknown-method error, the sign
+    # of a legacy server.
+    newer = by_id(responses, 7)
+    check("a newer revision than implemented is answered with the newest implemented",
+          bool(newer) and newer["result"]["protocolVersion"] == "2025-06-18",
+          str(newer.get("result", {}).get("protocolVersion")) if newer else "no reply")
+    probe = by_id(responses, 8)
+    check("server/discover is not implemented: the unknown-method error a modern client reads as legacy",
+          bool(probe) and probe.get("error", {}).get("code") == -32601)
     check("notification gets no response", all(r.get("id") != 0 for r in responses))
 
     tools = by_id(responses, 2)
