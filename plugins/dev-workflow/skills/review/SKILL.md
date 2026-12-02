@@ -52,7 +52,7 @@ when_to_use: 要检查代码改动、找潜在问题、评估能不能合并时�
 
 ## 输出规则
 
-发现在总结之前，按 P0–P3 排序。每条含：严重度与标题、`path:line`、行为影响、证据等级、最小修复、反例或不确定性。
+发现在总结之前，按 P0–P3 排序。每条含：严重度与标题、`path:line`、行为影响、证据等级、最小修复、反例或不确定性；P0/P1 另附已执行的验证命令与输出，只读推断、没有跑过的标 `unverified` 并降为备注。
 
 - P0：生产破坏、严重泄露、RCE、不可逆数据丢失。
 - P1：合并前必修的功能错误、严重安全或数据一致问题。
@@ -69,6 +69,7 @@ round: N（本次是第几轮）
 
 ### P1 — title
 `path/to/file.ts:42` — introduced | pre-existing
+验证：`命令或用例` → 输出摘要（P0/P1 必填；没有的降为备注）
 
 影响 / 证据等级 / 建议 / nit（如适用）
 
@@ -80,6 +81,9 @@ plan alignment: aligned | partial | rebuilt | no plan | unavailable / not applic
 ## Search coverage
 symbol/caller grep: 已搜符号与范围 — 结论
 动态引用: 已检查 / 未覆盖 — 说明
+
+## Dropped
+未能运行证实而降级或丢弃的发现：条数与原因
 
 ## Unverified
 未验证项与原因

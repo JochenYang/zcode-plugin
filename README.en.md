@@ -20,7 +20,7 @@ Personal ZCode plugin marketplace. Each plugin lives in its own directory follow
 | Plugin | Version | Description |
 |---|---|---|
 | `plugins/git-conventions` | 0.1.0 | Commit message guard: a `PreToolUse` hook validates the message a `git commit` writes before git runs (subject format and the 50-character limit, body as `-` bullets ending with a `Verified:` line) and denies a non-compliant one |
-| `plugins/dev-workflow` | 0.10.1 | Development flow: 8 skills (including the optional `grill-me` interview) + `.devflow` / `docs/plans` plan files + a gated multi-round review protocol + `/handoff` session contract + a `SessionStart` repo snapshot + 23 specialist subagents auto-installed into `~/.zcode/agents` (they locate code with codegraph, so enable `codegraph` too) |
+| `plugins/dev-workflow` | 0.11.0 | Development flow: 9 skills (including the optional `grill-me` interview and `correct`, which closes a repeated mistake at its source) + `.devflow` / `docs/plans` plan files + blocking findings must carry an executed verification + a gated multi-round review protocol + `/handoff` session contract + a `SessionStart` repo snapshot + 23 specialist subagents auto-installed into `~/.zcode/agents` (they locate code with codegraph, so enable `codegraph` too) |
 | `plugins/guardrails` | 0.2.1 | Deterministic safety hooks: `PreToolUse` gates that block irreversible commands and hardcoded credentials, and route deploys to a prompt; the prompt tier steps aside in full access mode, the blocks never do |
 | `plugins/websearch` | 0.2.1 | Standalone web search: a zero-dependency MCP server chaining AnySearch, Exa, Parallel and Bing with automatic fallback, plus a static page reader. Keyless by default, per-engine keys optional |
 | `plugins/model-speed` | 0.1.0 | Show current model output speed (tok/s) in the composer, per session, zero-dependency extension |
@@ -62,12 +62,13 @@ Stops a non-compliant commit message before git records it. A `PreToolUse` hook 
 
 ## dev-workflow
 
-8 flow skills covering the development lifecycle. They fire automatically when appropriate, or can be picked manually from the Skills group by typing `/`; `grill-me` is used only when the user asks for it:
+9 flow skills covering the development lifecycle. They fire automatically when appropriate, or can be picked manually from the Skills group by typing `/`; `grill-me` is used only when the user asks for it, `correct` only when the same mistake shows up a second time:
 
 | Skill | When | Output |
 |---|---|---|
 | `grill-me` | the user says "grill me", "interview me", "make sure you understand" | one-question-at-a-time interview record `.devflow/<slug>/interview.md`: decisions asked in dependency order, each with a recommended answer, anything answerable from the code is looked up instead; consensus and OPEN items feed `change-plan`, no plan is written |
-| `change-plan` | before a feature/refactor/complex fix | executable plan + `.devflow/<slug>.md` (task-level acceptance basis); with a regression surface also `docs/plans/<slug>.md` (Work items / Phases gates / Test plan / Phase log); reads the interview record first when one exists and does not re-ask aligned decisions |
+| `change-plan` | before a feature/refactor/complex fix | executable plan + `.devflow/<slug>.md` (task-level acceptance basis); with a regression surface also `docs/plans/<slug>.md` (Work items / Phases gates / Test plan / Phase log); reads the interview record first when one exists and does not re-ask aligned decisions; a fork a throwaway prototype can settle in minutes is run, not asked |
+| `correct` | the same mistake or review comment shows up a second time | closes the class at the highest layer that can enforce it (architecture > types / lint > tests > rules) and runs every new check against the old mistake to see it fail; delivers repository changes and a "rule \| enforced by" table, not another reminder |
 | `debug` | bug/test failure/build failure | iron rule: no fix before the root cause is established; reproduce → gather evidence → falsifiable hypotheses → root cause → minimal fix → regression check, with `git bisect`, boundary logging and a three-strikes stop; details in `references/` |
 | `test-changed` | changes need verification | minimal valid test scope + evidence log + phase-gate verdict, writing Test plan results and Phase log back into the persistent plan |
 | `review` | changes need review | P0–P3 findings with `path:line`, `introduced`/`pre-existing` and evidence level, a four-way verdict, stops after three unconverged rounds; from the second round on, or for high-risk changes, the gated convergence protocol (`review-gate.mjs`) applies |
@@ -88,7 +89,7 @@ Core mechanics: `change-plan` writes the plan and acceptance criteria to `.devfl
 
 Multi-round review convergence: once a review reaches its second round, or the change is high risk, `reviewer` only produces findings and evidence, the main session verifies each one and writes its decision to `.devflow/<slug>/review-<round>.json`, and `scripts/review-gate.mjs` decides `converged` / `needs_user_confirmation` / `stop_max_rounds` / `continue` through eight gates. When a state file exists, `commit-review` only passes once the latest round is `converged`.
 
-Recommended lifecycle: `grill-me (optional) → change-plan → implement → test-changed → review → commit → release-check → doc-gen`
+Recommended lifecycle: `grill-me (optional) → change-plan → implement → test-changed → review → commit → release-check → doc-gen`; when the same mistake appears a second time, run `correct`. P0/P1 review findings and the facts a release GO rests on must carry an executed verification; read-only inference is marked `unverified` and downgraded to a note.
 
 The pre-commit change check is the `commit-review` skill; the commit message itself is validated by the `git-conventions` plugin's hook before git runs.
 

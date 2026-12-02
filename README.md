@@ -20,7 +20,7 @@
 | 插件 | 版本 | 说明 |
 |---|---|---|
 | `plugins/git-conventions` | 0.1.0 | 提交信息规范钩子：`PreToolUse` 在 git 运行前校验 `git commit` 写下的提交信息（标题格式与 50 字符上限、正文 `-` 列表与末尾 `Verified:` 行），不合规直接拒绝 |
-| `plugins/dev-workflow` | 0.10.1 | 日常开发流程：8 个 skill（含可选的 `grill-me` 逐题访谈）+ `.devflow` / `docs/plans` 计划落盘 + 多轮审查收敛协议 + `/handoff` 会话契约 + `SessionStart` 仓库快照 + 23 个专项子智能体自动安装到 `~/.zcode/agents`（它们用 codegraph 定位代码，需要同时启用 `codegraph`） |
+| `plugins/dev-workflow` | 0.11.0 | 日常开发流程：9 个 skill（含可选的 `grill-me` 逐题访谈与根治重复错误的 `correct`）+ `.devflow` / `docs/plans` 计划落盘 + 阻塞发现必须附已执行验证 + 多轮审查收敛协议 + `/handoff` 会话契约 + `SessionStart` 仓库快照 + 23 个专项子智能体自动安装到 `~/.zcode/agents`（它们用 codegraph 定位代码，需要同时启用 `codegraph`） |
 | `plugins/guardrails` | 0.2.1 | 确定性安全护栏：`PreToolUse` 硬拦不可逆命令与硬编码密钥，发布/部署/迁移转为确认弹窗（完全访问下不弹，硬拦不变） |
 | `plugins/websearch` | 0.2.1 | 独立网页搜索：零依赖 MCP server，AnySearch / Exa / Parallel / Bing 自动回退，每个引擎可免 Key 用免费额度、也可填自己的 Key；另带静态网页正文读取 |
 | `plugins/model-speed` | 0.1.0 | 在输入框显示当前模型输出速度（tokens/s），按会话区分，零依赖 extension |
@@ -62,12 +62,13 @@
 
 ## dev-workflow
 
-8 个 flow skill 覆盖开发生命周期，合适时机自动触发，也可输入 `/` 从「技能」分组手动选用；`grill-me` 只在用户主动要求时用：
+9 个 flow skill 覆盖开发生命周期，合适时机自动触发，也可输入 `/` 从「技能」分组手动选用；`grill-me` 只在用户主动要求时用，`correct` 只在同一类错误出现第二次时用：
 
 | Skill | 时机 | 产出 |
 |---|---|---|
 | `grill-me` | 用户说「grill me」「拷问我」「把我问清楚」 | 逐题访谈记录 `.devflow/<slug>/interview.md`：一次一题、每题带推荐答案、按决策依赖排序、能查代码的不问；共识与 OPEN 项供 `change-plan` 消费，不写计划 |
-| `change-plan` | 新功能/重构/复杂修复前 | 可执行计划 + `.devflow/<slug>.md`（任务级验收依据），有回归面时同时写 `docs/plans/<slug>.md`（Work items / Phases Gate / Test plan / Phase log）；有访谈记录时先读它，aligned 的决策不重问 |
+| `change-plan` | 新功能/重构/复杂修复前 | 可执行计划 + `.devflow/<slug>.md`（任务级验收依据），有回归面时同时写 `docs/plans/<slug>.md`（Work items / Phases Gate / Test plan / Phase log）；有访谈记录时先读它，aligned 的决策不重问；几分钟能跑出答案的分叉先跑原型再定，不拿来问 |
+| `correct` | 同一类错误或审查意见第二次出现 | 在能生效的最高一层封死（架构 > 类型 / lint > 测试 > 规则），每个新检查都在旧错误上跑红一次；产出仓库改动与「规则 \| 由什么强制」表，不是又一段提醒文字 |
 | `debug` | bug/测试失败/构建失败 | 铁律：根因未明不提出修复；复现→取证→可证伪假设→根因→最小修复→回归验证，含 `git bisect`、跨层边界日志、连续 3 次失败即停；细则见 `references/` |
 | `test-changed` | 当前改动要验证 | 最小有效测试范围 + 证据记录 + 阶段 Gate 判定，并把 Test plan 结果与 Phase log 回写到持久计划 |
 | `review` | 要审查改动 | P0–P3 分级发现，带 `path:line`、`introduced`/`pre-existing` 与证据等级，四档 verdict，三轮未收敛即停；第二轮起或高风险走多轮收敛协议（`review-gate.mjs`） |
@@ -88,7 +89,7 @@
 
 多轮审查收敛：审查进入第二轮，或改动为高风险时，`reviewer` 只产出 findings 与证据，主会话逐条核实并把裁决写进 `.devflow/<slug>/review-<round>.json`，`scripts/review-gate.mjs` 按八道闸门判出 `converged` / `needs_user_confirmation` / `stop_max_rounds` / `continue`。存在状态文件时，`commit-review` 只在最新一轮 `converged` 后放行。
 
-推荐生命周期：`grill-me（可选）→ change-plan → 实现 → test-changed → review → 提交 → release-check → doc-gen`
+推荐生命周期：`grill-me（可选）→ change-plan → 实现 → test-changed → review → 提交 → release-check → doc-gen`；同一类错误第二次出现时走 `correct` 根治。审查的 P0/P1 与发布 GO 所依赖的事实都必须附已执行的验证，只读推断的标 `unverified` 降为备注。
 
 提交前的改动范围检查用 `commit-review` skill；提交信息由 `git-conventions` 插件的钩子在提交前校验。
 

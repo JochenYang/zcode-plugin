@@ -18,9 +18,10 @@ when_to_use: 准备提交代码、要 commit message、或判断能不能提交�
 8. 读取命令级测试证据；无则要求最短验证。按改动内容定风险 tier（认证、支付、密钥、迁移、CI workflow、公共 API 与不可逆数据操作按 high）；敏感路径存在未关闭的安全 finding 时 NOT READY。自己说测过只是口述，不构成批准。
 9. 按项目规则生成分支名与 commit message（subject：英文祈使、小写开头、无句号）。
 10. 若需 body：保持简短自然——subject 已说清则整体省略；否则先一句说明为什么改，再用 2–4 条 bullet 列核心改动，最后一行写验证结果。写最终状态而不是过程；改动后重读一遍，确保描述仍与最终 diff 一致。
-11. 项目有提交规范校验工具时（git hook、校验脚本或 MCP 工具），用提案的 message/branch/files 调用它：`ERROR` → NOT READY；`WARN` 记入阻塞项或范围说明。不可用则写明未做机器校验，不假装已校验。
-12. **结案自查**：没有 plan 不单独构成 NOT READY；但命令绿了不等于验收满足、看起来合理不算证据、用户说测过了只是口述——这三条不满足时必须 NOT READY。
-13. 提出确认问题；不运行 `git add` / `git commit` / `git push`。
+11. 用户要开 PR/MR 时一并给出正文：不超过 40 行，按此顺序使用 `##` 标题，空着的省略——`Why`、`What changed`、`Scope`、`Tradeoffs`（只写审查者会追问的被否方案）、`Blast Radius`（可能影响的地方与依据）、`Verification`（命令与退出码）。长输出放进文件或评论，正文只放链接。
+12. 项目有提交规范校验工具时（git hook、校验脚本或 MCP 工具），用提案的 message/branch/files 调用它：`ERROR` → NOT READY；`WARN` 记入阻塞项或范围说明。不可用则写明未做机器校验，不假装已校验。
+13. **结案自查**：没有 plan 不单独构成 NOT READY；但命令绿了不等于验收满足、看起来合理不算证据、用户说测过了只是口述——这三条不满足时必须 NOT READY。
+14. 提出确认问题；不运行 `git add` / `git commit` / `git push`。
 
 ## 输出格式
 
@@ -46,6 +47,9 @@ type(scope): subject
 Testing: <命令与退出码>
 Risk: low | medium | high — 理由
 How to revert: <回滚方式>
+
+## PR body
+（用户要开 PR/MR 时给出；Why / What changed / Scope / Tradeoffs / Blast Radius / Verification，不超过 40 行）
 
 ## Scope
 改动文件概要、验收依据对照（source / alignment）、验证证据、约定检查结果
