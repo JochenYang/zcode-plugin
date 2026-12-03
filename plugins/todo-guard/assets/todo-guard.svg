@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#16181A"/>
+      <stop offset="1" stop-color="#020202"/>
+    </linearGradient>
+    <clipPath id="squircle">
+      <rect x="0" y="0" width="1024" height="1024" rx="226" ry="226"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#squircle)">
+    <rect width="1024" height="1024" fill="url(#bg)"/>
+  </g>
+  <!-- todo-guard · an item closing out: a rounded frame and a check. Same grid, palette and
+       stroke weight as the rest of the family. -->
+  <rect x="312" y="292" width="400" height="440" rx="72" fill="none" stroke="#FFFFFF" stroke-opacity="0.92" stroke-width="44"/>
+  <polyline points="420,516 496,588 668,404" fill="none" stroke="#2DD4BF" stroke-width="56" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

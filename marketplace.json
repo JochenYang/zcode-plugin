@@ -19,7 +19,7 @@
         "conventional-commits",
         "hooks"
       ],
-      "icon": "https://static.geluman.cn/icon/git-conventions.png",
+      "icon": "https://static.geluman.cn/icon/git-conventions.png?v=3",
       "source": "./plugins/git-conventions"
     },
     {
@@ -40,7 +40,7 @@
         "planning",
         "documentation"
       ],
-      "icon": "https://static.geluman.cn/icon/dev-workflow.png",
+      "icon": "https://static.geluman.cn/icon/dev-workflow.png?v=3",
       "source": "./plugins/dev-workflow"
     },
     {
@@ -60,7 +60,7 @@
         "safety",
         "secrets"
       ],
-      "icon": "https://static.geluman.cn/icon/guardrails.png",
+      "icon": "https://static.geluman.cn/icon/guardrails.png?v=3",
       "source": "./plugins/guardrails"
     },
     {
@@ -81,7 +81,7 @@
       "description_i18n": {
         "zh-CN": "ZCode 独立网页搜索：零依赖 MCP server，AnySearch / Exa / Parallel / Bing 自动回退，另带静态网页正文读取；所有引擎免 Key 可用。配置（引擎顺序、各引擎 Key）写在插件数据目录的 websearch.json——首次使用自动生成，装好后直接问模型「websearch 配置在哪」即可拿到具体路径。"
       },
-      "icon": "https://static.geluman.cn/icon/websearch.png?v=2"
+      "icon": "https://static.geluman.cn/icon/websearch.png?v=3"
     },
     {
       "name": "model-speed",
@@ -104,7 +104,7 @@
         "extension"
       ],
       "source": "./plugins/model-speed",
-      "icon": "https://static.geluman.cn/icon/model-speed.png?v=2"
+      "icon": "https://static.geluman.cn/icon/model-speed.png?v=3"
     },
     {
       "name": "codegraph",
@@ -122,7 +122,7 @@
         "index"
       ],
       "source": "./plugins/codegraph",
-      "icon": "https://static.geluman.cn/icon/codegraph.png",
+      "icon": "https://static.geluman.cn/icon/codegraph.png?v=3",
       "description_i18n": {
         "zh-CN": "ZCode 本地代码图谱：零依赖 MCP server，用随包的 tree-sitter 把 35 行语言索引成符号/引用/调用图，存进插件数据目录的 SQLite；codegraph_status、codegraph_lookup（符号搜索、调用者、被调用者、影响面、大纲）、codegraph_map 三个工具直接给出精确 file:line，替代 Grep 加整文件 Read。索引在会话打开时自动建立或刷新；SessionStart、UserPromptSubmit、PostToolUse 三个钩子告诉模型图谱何时就绪、何时该用它。零遥测、零外联、不执行项目代码；需 Node ≥ 22.13，钩子只认 PATH。"
       }
@@ -142,9 +142,29 @@
         "launcher"
       ],
       "source": "./plugins/appearance",
-      "icon": "https://static.geluman.cn/icon/appearance.png",
+      "icon": "https://static.geluman.cn/icon/appearance.png?v=3",
       "description_i18n": {
         "zh-CN": "ZCode 桌面端自定义背景与配色皮肤：图片或视频可以铺整页或只换会话区，带遮罩、模糊、定时轮换，另有内置皮肤与自定义皮肤。ZCode 的插件接口碰不到应用外壳，所以由外置启动器带调试通道启动 ZCode 并注入样式——要先完全退出 ZCode，再从启动器启动。侧边栏的面板里每个设置改了就生效，/appearance 在对话里改，设置在 ~/.zcode/appearance/config.json。"
+      }
+    },
+    {
+      "name": "todo-guard",
+      "version": "0.1.0",
+      "description": "Stop-hook guard that keeps the session todo list honest: when a turn ends with unfinished todo items (pending or in_progress), the model is sent back once to finish them, mark them completed or drop them before stopping. Read-only on the session database, top-level interactive sessions only, fails open on any error. Needs node >= 22.13 on PATH (node:sqlite).",
+      "author": {
+        "name": "JochenYang"
+      },
+      "category": "developer-tools",
+      "tags": [
+        "todo",
+        "task-tracking",
+        "hooks",
+        "stop-hook"
+      ],
+      "source": "./plugins/todo-guard",
+      "icon": "https://static.geluman.cn/icon/todo-guard.png",
+      "description_i18n": {
+        "zh-CN": "会话 todo 收尾守卫：Stop 钩子只读会话数据库，回合结束时 todo 里还有 pending / in_progress 项，就把模型拦回去一轮——标记完成、从列表删除或说明原因后才能结束。只拦顶层交互会话，任何异常静默放行；需要 PATH 里的 Node ≥ 22.13（node:sqlite）。"
       }
     }
   ]
