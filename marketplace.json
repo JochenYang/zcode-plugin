@@ -149,8 +149,8 @@
     },
     {
       "name": "todo-guard",
-      "version": "0.1.0",
-      "description": "Stop-hook guard that keeps the session todo list honest: when a turn ends with unfinished todo items (pending or in_progress), the model is sent back once to finish them, mark them completed or drop them before stopping. Read-only on the session database, top-level interactive sessions only, fails open on any error. Needs node >= 22.13 on PATH (node:sqlite).",
+      "version": "0.2.0",
+      "description": "Stop-hook guard that keeps the session todo list honest: when a turn ends with unfinished todo items (pending or in_progress), the model is sent back once to finish them, mark them completed or drop them before stopping. It reminds once per turn and once per unchanged list, so items that are deliberately open are not re-litigated. Read-only on the session database, top-level interactive sessions only, fails open on any error. Needs node >= 22.13 on PATH (node:sqlite).",
       "author": {
         "name": "JochenYang"
       },
@@ -164,7 +164,7 @@
       "source": "./plugins/todo-guard",
       "icon": "https://static.geluman.cn/icon/todo-guard.png",
       "description_i18n": {
-        "zh-CN": "会话 todo 收尾守卫：Stop 钩子只读会话数据库，回合结束时 todo 里还有 pending / in_progress 项，就把模型拦回去一轮——标记完成、从列表删除或说明原因后才能结束。只拦顶层交互会话，任何异常静默放行；需要 PATH 里的 Node ≥ 22.13（node:sqlite）。"
+        "zh-CN": "会话 todo 收尾守卫：Stop 钩子只读会话数据库，回合结束时 todo 里还有 pending / in_progress 项，就把模型拦回去一轮——标记完成、从列表删除或说明原因后才能结束。每回合最多提醒一次，同一份未完成项 24 小时内不重复提醒（故意留着的项不会被反复追问）。只拦顶层交互会话，任何异常静默放行；需要 PATH 里的 Node ≥ 22.13（node:sqlite）。"
       }
     }
   ]

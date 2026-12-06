@@ -1,6 +1,6 @@
 {
   "name": "todo-guard",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Stop-hook guard that keeps the session todo list honest: when a run ends with unfinished todo items (pending/in_progress) in the ZCode session store, it asks the model to finish or close them before ending the turn. Needs node >= 22.13 on PATH (node:sqlite). Read-only: it never writes to the session database.",
   "author": {
     "name": "JochenYang"
