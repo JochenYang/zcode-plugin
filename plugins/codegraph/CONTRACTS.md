@@ -164,6 +164,7 @@ await extractFile({ path, source, spec, startLine = 1, block = null })   // → 
 
 ```js
 openDatabase(file)                                  // 建目录、应用 schema、WAL、foreign_keys；返回 Database
+setBusyTimeout(db, ms)                              // 等另一个连接写锁的时长；默认 5000，后台构建期间由索引器提到 30000
 close(db)
 // files
 upsertFile(db, { path, lang, hash, mtimeMs, size, parseOk, errorNodes, indexedAt })   // → id（已存在则更新并清掉旧 symbols/refs/imports）
@@ -276,7 +277,8 @@ repoMap(db, { path, budgetTokens })           // → { text, shown, total, trunc
 ```js
 // src/index/indexer.mjs
 export class Indexer {
-  constructor({ root, config, workers = 4 })
+  constructor({ root, config, workers = 4, errorRetryMs = 30000, writeBusyTimeoutMs = 30000 })
+                                             // 后两项只给测试调小：失败后的重试冷却、后台路径等写锁的上限
   status()                                   // 读 status.json 对应字段 + 即时 dirty 数
   ensureFresh({ maxWaitMs = 3000, force = false } = {})
                                              // 消费 dirty.log、stat 比对、与文件枚举对账、增量同步；首次且允许自动索引时后台全量构建，最多等 maxWaitMs
@@ -294,6 +296,8 @@ export class Indexer {
 - **大批量不阻塞**：脏文件 ≥ 200 时不走前台 `sync()`，改为后台非 force 构建（同样只重解析 mtime/size 变化的文件，status 为 `building`，查询结果 partial），`ensureFresh` 最多等 `maxWaitMs`。构建进行中再调用 `ensureFresh` 同样最多等 `maxWaitMs`，不启动第二个构建。
 - dirty 条目是外部输入：`normalizeDirtyPath` 先归一化 `.`/`..` 段再拒绝任何越界或绝对路径；`sync()` 用 `lstat` 校验，不跟随符号链接（与 walker 一致）。
 - 解析在 `worker_threads`（每 worker `initEngine()` 一次；单任务 60 s 超时则终止该 worker 并把该文件记为解析失败），主线程按文件事务写库；增量 `sync()` 对每个重写过的文件调用 `resolveFile`，全量 `buildAll()` 在末尾调用一次 `resolveAll`（实测比逐文件快 3×，结果更一致）。查询时读源码的只有属性读取的扫描（§8），它有自己单独的常驻 worker（`src/graph/propertyReadsWorker.mjs`），不在这个池里；主线程在那条路上同样不解析，只等答案。
+- 并发写：两个会话的索引器可能同时想写同一个索引。`lock` 文件（§3.3）只让持锁者写，但另一个进程**也可能**正在写（锁文件被回收、写锁已过期的进程、或上次构建被杀的残留）。SQLite 的写锁等待因此分两档：工具调用内联的语句用连接的默认 5 s（`openDatabase`；一次工具调用总共只有 30 s，不能把等待堆在这里）；**后台的那条路**——刷新前缀（`consumeDirtyLog` 是第一笔写）、`#startBuild` 的两次 `metaSet`、以及整个构建——用 `setBusyTimeout(db, 30000)` 提到 30 s，结束后恢复成进入时的值（不是构造默认：两层包装可能同时存在）。**代价**：SQLite 的 busy 等待是同步的，30 s 等待期间这个 MCP server 的事件循环被冻结（实测 5 s 默认值已经能冻 5.1 s，`maxEventLoopGapMs: 5121`），ping 与其它工具调用都排在后面；这是用响应性换成功率的有意取舍，彻底消除要把索引写入搬进 worker 线程。实测：一次 60 文件的项目同时起两个进程，只有一个构建成功（另一个报 `cannot build: … locked`），不会出现 `database is locked`。测试里锁由独立进程持有（`tests/lock-holder.mjs`），因为同进程的定时器在忙等期间不会执行。
+- 构建失败后自动重试：`status.json` 写 `error` / `build-failed` 之后，索引器自己在 30 s 后按 §9 的正常刷新重试一次（同一个进程，不需要模型再调用），最多 3 次。重试走**内部**路径（`#chain` → `#ensureFresh`，同样在 30 s 写锁等待之下），不走公共的 `ensureFresh`——后者按「模型调用」语义把计数清零，否则上限永远不生效。模型的任何一次调用都会重置这个计数。重试到期时若还有构建在跑，就再等一个冷却（不消耗次数）。这样一次性失败（另一个连接短暂持锁、worker 被重启）不会让索引一直停在 `error`——2026-12-14 的 Nexon 索引就是这样：09:18 失败，直到 10:46 才被下一次 `codegraph_status` 修好，中间 541 个文件没进索引。
 - 全量构建走 bulk load（见 §7）：清表、删索引、FK 关到结束，每 100 个文件一次 WAL 提交；构建期间 `wal_autocheckpoint=0`，结束做一次 `wal_checkpoint(TRUNCATE)` 并恢复自动检查点。bulk 构建的 `resolveAll` 必须在 `endBulkLoad` **之后**（解析器需要索引）；增量 sync 的 `resolveFile` 在每个文件的写组 savepoint 内执行。`buildAll` 与后台构建失败都写 `status.json` 的 `error` 态与 `reasonDetail`。
 - 自动索引条件：`config.autoIndex` 且 `!unsafe` 且支持语言的文件数 ≥ `config.minFilesToAutoIndex` 且总数 ≤ `config.maxFiles`；否则 `state: 'empty'`，`status.json` 的 `reason` 给机器可读原因（`auto-index-disabled` / `unsafe-root` / `below-min-files` / `too-many-files` / `no-supported-files` / `build-failed`）；只读进程（拿不到锁）不写 status.json，只在 `status()` 返回里给出 `lock-held-read-only`。`total` 指枚举到的全部文件数（任意语言，已应用 ignore/exclude），`supportedCount` 为语言包命中的文件数，`maxFiles` 截断只作用于后者。家目录 / 盘根与 ZCode 自建的工作区到不了这一步：工具层不为它们构造 `Indexer`（§2 `resolveProjectRoot`），所以 `unsafe-root` 的 `status.json` 只在直接构造 `Indexer` 时（测试）才会写出。
 - 语言包装载是容错的：任一包语法/引用错误时打一行 stderr 并跳过（`registry.loadErrors` 记录），索引照常；契约测试用 `initEngine({ strict: true })` 让坏包直接失败。

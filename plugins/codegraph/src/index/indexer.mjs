@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { dbPath, lockPath, resolveProjectRoot, statusPath } from '../paths.mjs';
-import { openDatabase, close as closeDatabase } from '../store/db.mjs';
+import { openDatabase, close as closeDatabase, setBusyTimeout } from '../store/db.mjs';
 import {
   beginBulkLoad, beginWriteGroup, countFiles, deleteFile, dirtyCount, endBulkLoad, getFileByPath,
   listFiles as listIndexedFiles, markDirty, metaGet, metaSet, replaceFile, takeDirty,
@@ -23,8 +23,16 @@ import { consumeDirtyLog, statSweep, watch } from './sync.mjs';
 import { createPool } from './pool.mjs';
 
 const PROGRESS_INTERVAL_MS = 100;
-// A build that failed is retried in the background at most this often.
+// A build that failed is retried in the background at most this often. The rebuild may be the
+// first one of a session, and the session may carry on without ever calling codegraph again:
+// without this, the index stayed in 'error' until the next tool call (the Nexon index,
+// 2026-12-14: failed at 09:18, still 'error' at 10:42, 541 files waiting; the next
+// codegraph_status at 10:46 brought it back).
 const ERROR_RETRY_MS = 30_000;
+// How many times a failed build is retried without another call. Enough for a busy database or a
+// restarting worker; a permanent failure (permissions, a broken file) still reaches the model,
+// and the next call retries it again.
+export const ERROR_RETRY_ATTEMPTS = 3;
 // The tree is re-enumerated once per process (a new session is when a branch
 // switch or pull is most likely to have happened) and then at most this often.
 const WALK_INTERVAL_MS = 60_000;
@@ -39,6 +47,14 @@ const FOREGROUND_SYNC_FILES = 200;
 // savepoint, so this only changes when readers see the work, never what a
 // crash can leave behind (see repo.beginWriteGroup).
 const WRITE_GROUP_FILES = 100;
+// How long the work that ends in a build waits for another connection's write lock before giving
+// up: the refresh prefix (#refreshOfWork writes consumeDirtyLog), the build's first stamps and the
+// bulk load (DROP INDEX, the write phase, ANALYZE) all run under it. A rebuild holds that lock for
+// seconds on a mid-size project; with the connection's default (5 s) a second session's rebuild
+// failed with "database is locked" (the Nexon index, 2026-12-14) and the index stayed in 'error'
+// until someone asked for it again. A tool call's own inline work keeps the shorter default: its
+// whole budget is 30 s.
+const WRITE_BUSY_TIMEOUT_MS = 30_000;
 
 export const REASONS = Object.freeze({
   autoIndexDisabled: 'auto-index-disabled',
@@ -106,17 +122,23 @@ function openIndexDatabase(root) {
 }
 
 export class Indexer {
-  /** @param {{ root: string, config?: object, workers?: number }} options */
-  constructor({ root, config, workers = 4 } = {}) {
+  /** @param {{ root: string, config?: object, workers?: number, errorRetryMs?: number, writeBusyTimeoutMs?: number }} options */
+  constructor({ root, config, workers = 4, errorRetryMs = ERROR_RETRY_MS, writeBusyTimeoutMs = WRITE_BUSY_TIMEOUT_MS } = {}) {
     if (typeof root !== 'string' || root.trim().length === 0) {
       throw new TypeError('Indexer: "root" must be a non-empty string');
+    }
+    for (const [name, value] of [['errorRetryMs', errorRetryMs], ['writeBusyTimeoutMs', writeBusyTimeoutMs]]) {
+      if (!Number.isInteger(value) || value < 1) throw new TypeError(`Indexer: "${name}" must be an integer >= 1 (got ${value})`);
     }
     this.root = path.resolve(root);
     this.config = applyDefaults(config);
     // Who switched indexing off, for the message that says so: the project's own file or the user.
     this.#autoIndexOffBy = config?.autoIndexOffBy === 'project' ? 'project' : null;
     this.workers = workers;
+    this.#errorRetryMs = errorRetryMs;
+    this.#writeBusyTimeoutMs = writeBusyTimeoutMs;
     this.#db = openIndexDatabase(this.root);
+    this.#defaultBusyTimeout = Number(this.#db.prepare('PRAGMA busy_timeout').get().timeout);
 
     // The index lock is held only while this instance writes (a sync, or a build it
     // started until that build ends), never for the life of the session: an idle
@@ -141,6 +163,13 @@ export class Indexer {
 
   get closed() {
     return this.#closed;
+  }
+
+  // How many automatic retries of a failed build this instance has run without a call from the
+  // model. Read by tests (the cap of ERROR_RETRY_ATTEMPTS has to be observable) and by nothing
+  // else; it is not part of the status the tools render.
+  get retryAttempts() {
+    return this.#errorRetries;
   }
 
   /**
@@ -191,9 +220,47 @@ export class Indexer {
    * @returns {Promise<{ state: string, partial: boolean, reason: string|null, dirty: number, readOnly: boolean }>}
    */
   ensureFresh({ maxWaitMs = 3000, force = false } = {}) {
+    this.#noteCall();
+    // The connection's default timeout here on purpose: the sweep, the reconcile and a small
+    // sync run inside the caller's wait (a tool call has 30 s all told). The background build
+    // raises its own timeout where it starts (#startBuild).
     const run = this.#chain.then(() => this.#ensureFresh({ maxWaitMs, force }));
     this.#chain = run.catch(() => {});
     return run;
+  }
+
+  // A background build waits longer for another session's write lock than a tool call may: it
+  // runs after the call returned partial results, so a busy moment costs latency here instead
+  // of a failed index. Restores the value it found, not the constructor default: two wrappers
+  // can be alive at once (a foreground buildAll waiting for the background build).
+  #withWriteBusyTimeout(fn) {
+    this.#assertOpen();
+    const previous = Number(this.#db.prepare('PRAGMA busy_timeout').get().timeout);
+    setBusyTimeout(this.#db, Math.max(previous, this.#writeBusyTimeoutMs));
+    const restore = () => {
+      // Closing the handle makes a PRAGMA fail with "database is not open": nothing to restore then.
+      if (!this.#closed) setBusyTimeout(this.#db, previous);
+    };
+    try {
+      const result = fn();
+      if (result && typeof result.then === 'function') {
+        return result.then(
+          (value) => {
+            restore();
+            return value;
+          },
+          (err) => {
+            restore();
+            throw err;
+          },
+        );
+      }
+      restore();
+      return result;
+    } catch (err) {
+      restore();
+      throw err;
+    }
   }
 
   /**
@@ -202,19 +269,22 @@ export class Indexer {
    * Rejects when another process holds the lock.
    */
   buildAll({ force = false } = {}) {
-    const run = this.#chain.then(async () => {
-      this.#assertOpen();
-      if (!(await this.#acquireForWrite())) {
-        throw new Error(`cannot build: the index for ${this.root} is locked by another process (${lockPath(this.root)})`);
-      }
-      try {
-        if (this.#building) await this.#building.catch(() => {});
+    this.#noteCall();
+    const run = this.#chain.then(() =>
+      this.#withWriteBusyTimeout(async () => {
         this.#assertOpen();
-        return await this.#build({ listing: await this.#listFiles(), force });
-      } finally {
-        this.#releaseLockIfIdle();
-      }
-    });
+        if (!(await this.#acquireForWrite())) {
+          throw new Error(`cannot build: the index for ${this.root} is locked by another process (${lockPath(this.root)})`);
+        }
+        try {
+          if (this.#building) await this.#building.catch(() => {});
+          this.#assertOpen();
+          return await this.#build({ listing: await this.#listFiles(), force });
+        } finally {
+          this.#releaseLockIfIdle();
+        }
+      }),
+    );
     this.#chain = run.catch(() => {});
     return run;
   }
@@ -223,6 +293,7 @@ export class Indexer {
   async close() {
     if (this.#closed) return;
     this.#closed = true;
+    this.#cancelErrorRetry();
     this.#watcher?.close();
     this.#watcher = null;
     const pool = this.#pool;
@@ -241,6 +312,9 @@ export class Indexer {
   // -------------------------------------------------------------------------
 
   #db;
+  // The connection's busy timeout as openDatabase left it; set for the length of a build or a
+  // sync (#withWriteBusyTimeout) and restored afterwards.
+  #defaultBusyTimeout = 5000;
   #releaseLock = () => {};
   #holdingLock = false;
   #refreshing = null;
@@ -254,6 +328,15 @@ export class Indexer {
   #pipeline = null;
   #building = null;
   #chain = Promise.resolve();
+  // A failed build's automatic retry (#scheduleErrorRetry): the timer, and how many retries this
+  // instance has already made without another call.
+  #errorRetryTimer = null;
+  #errorRetries = 0;
+  #errorRetryMs = ERROR_RETRY_MS;
+  // Set by an automatic retry just before it runs: opens the ERROR_RETRY_MS gate for one refresh
+  // without writing anything (the write lock is what the retry is waiting for).
+  #buildDueOnce = false;
+  #writeBusyTimeoutMs = WRITE_BUSY_TIMEOUT_MS;
   #progress = new Set();
   #progressTotal = 0;
   #progressDone = 0;
@@ -340,7 +423,9 @@ export class Indexer {
     return { state: st.state, partial: Boolean(this.#building) || st.state === 'building', reason: st.reason, dirty: st.dirty, readOnly: this.readOnly };
   }
 
-  // The refresh work itself; only one runs at a time per instance (#refreshing).
+  // The refresh work itself; only one runs at a time per instance (#refreshing). The caller runs
+  // it under the longer write-lock timeout: it may start a build, and even its first write
+  // (consumeDirtyLog) can meet another session's lock.
   async #refreshWork({ force }) {
     if (this.#building) return;
     consumeDirtyLog(this.root, this.#db);
@@ -370,10 +455,15 @@ export class Indexer {
       // The sweep/reconcile/sync prefix is synchronous on this thread and can take
       // tens of seconds on a big tree after a branch switch; the tool call must not
       // wait for it. Run it in the background and answer within maxWaitMs with the
-      // current snapshot (dirty / building flags included).
-      this.#refreshing ??= this.#refreshWork({ force })
+      // current snapshot (dirty / building flags included). The longer write-lock timeout
+      // covers it: its first write (consumeDirtyLog) can meet another session's lock, and the
+      // tool call is not waiting for this promise once maxWaitMs is spent.
+      this.#refreshing ??= this.#withWriteBusyTimeout(() => this.#refreshWork({ force }))
         .catch((err) => {
           process.stderr.write(`codegraph: refresh failed (${err?.message ?? err})\n`);
+          // The failure reached the status file (a build) or not (a sync): either way the index
+          // is out of date, and nobody may ask again in this session.
+          this.#scheduleErrorRetry();
         })
         .finally(() => {
           this.#refreshing = null;
@@ -430,8 +520,10 @@ export class Indexer {
     const indexed = countFiles(this.#db);
     if (indexed > 0 && stored?.state !== 'error') return;
     const lastAttempt = Number(metaGet(this.#db, 'lastBuildAttemptAt') ?? 0);
-    // An empty index is retried on every call; an errored one only after a cool-down.
-    const due = indexed === 0 || Date.now() - lastAttempt >= ERROR_RETRY_MS;
+    // An empty index is retried on every call; an errored one only after a cool-down, or when an
+    // automatic retry has already served its own (#buildDueOnce).
+    const due = indexed === 0 || this.#buildDueOnce || Date.now() - lastAttempt >= ERROR_RETRY_MS;
+    this.#buildDueOnce = false;
     if (!due) return;
     const decision = await this.#autoIndexDecision();
     if (decision.ok) {
@@ -485,9 +577,14 @@ export class Indexer {
   }
 
   #startBuild({ listing, force = false }) {
-    metaSet(this.#db, 'lastBuildAttemptAt', String(Date.now()));
-    metaSet(this.#db, 'reasonDetail', '');
-    const run = this.#build({ listing, force })
+    // Everything this build writes, from its first stamp on, waits under the longer timeout:
+    // the stamps used to sit outside the wrapper, so a build on an index in 'error' failed at
+    // the 5 s default before it ever reached the wrapper.
+    const run = this.#withWriteBusyTimeout(() => {
+      metaSet(this.#db, 'lastBuildAttemptAt', String(Date.now()));
+      metaSet(this.#db, 'reasonDetail', '');
+      return this.#build({ listing, force });
+    })
       .catch((err) => {
         if (this.#closed) return;
         const message = err?.message ?? String(err);
@@ -497,6 +594,7 @@ export class Indexer {
         } catch (writeErr) {
           process.stderr.write(`codegraph: cannot record build error (${writeErr.message})\n`);
         }
+        this.#scheduleErrorRetry();
       })
       .finally(() => {
         this.#building = null;
@@ -506,6 +604,52 @@ export class Indexer {
       });
     this.#building = run;
     return run;
+  }
+
+  // A failed build (a busy database, a worker that went away) is retried after a cool-down, a
+  // few times, by this process alone: the session that hit it may never call codegraph again, and
+  // until 0.2.2 the index then sat in 'error' until the next tool call. The retry goes through
+  // the normal refresh (not through ensureFresh, which counts as a call from the model and would
+  // reset the cap), so the index and the store agree with the tree; a failure that happens again
+  // schedules the next one, until the cap.
+  #scheduleErrorRetry() {
+    if (this.#closed || this.#errorRetryTimer || this.#errorRetries >= ERROR_RETRY_ATTEMPTS) return;
+    this.#errorRetryTimer = setTimeout(() => {
+      this.#errorRetryTimer = null;
+      if (this.#closed) return;
+      // A build still running: try again after another cool-down, without spending an attempt
+      // (the attempt counts when it actually runs).
+      if (this.#building) {
+        this.#scheduleErrorRetry();
+        return;
+      }
+      this.#errorRetries += 1;
+      // The refresh only starts a build on an 'error' index when the last attempt is 30 s old
+      // (ERROR_RETRY_MS). This retry has already waited its own cool-down, so it opens that gate
+      // for one pass -- in memory, never with a write: clearing the stamp would need exactly the
+      // write lock the retry exists to wait for.
+      this.#buildDueOnce = true;
+      const run = this.#chain.then(() => this.#withWriteBusyTimeout(() => this.#ensureFresh({ maxWaitMs: 0 })));
+      this.#chain = run.catch(() => {});
+      run.catch((err) => {
+        process.stderr.write(`codegraph: retry of the failed build failed (${err?.message ?? err})\n`);
+      });
+    }, this.#errorRetryMs);
+    // Node must be able to exit while the timer waits.
+    this.#errorRetryTimer.unref?.();
+  }
+
+  #cancelErrorRetry() {
+    if (this.#errorRetryTimer) {
+      clearTimeout(this.#errorRetryTimer);
+      this.#errorRetryTimer = null;
+    }
+  }
+
+  // A call from the model is the retry: the next failure gets its own cool-down.
+  #noteCall() {
+    this.#errorRetries = 0;
+    this.#cancelErrorRetry();
   }
 
   async #waitBuild(maxWaitMs) {

@@ -9,6 +9,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { PLUGIN_ROOT } from '../paths.mjs';
 
 const SCHEMA_FILE = path.join(PLUGIN_ROOT, 'src', 'store', 'schema.sql');
+// Default wait for another connection's write lock. A single statement (a read, a savepoint,
+// anything a tool call runs inline) needs only the shortest of waits; a background build raises
+// it for its length (see `setBusyTimeout` and the indexer): the bulk load holds the write lock
+// through DROP INDEX, the write phase and ANALYZE, and a shorter wait turned a busy moment into a
+// failed build (Nexon, 2026-12-14: `database is locked` after 5 s, with 541 files waiting).
 const BUSY_TIMEOUT_MS = 5000;
 
 function describe(value) {
@@ -41,8 +46,7 @@ export function openDatabase(file) {
   const db = new DatabaseSync(file);
   try {
     // Before the schema: two sessions opening the same index concurrently must wait, not fail.
-    db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
-    // After a checkpoint the WAL file shrinks back to this size instead of keeping the high-water
+    db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);    // After a checkpoint the WAL file shrinks back to this size instead of keeping the high-water
     // mark of the largest transaction (a bulk build leaves ~70 MB otherwise).
     db.exec('PRAGMA journal_size_limit = 8388608');
     db.exec(schema);
@@ -58,6 +62,26 @@ export function openDatabase(file) {
     throw new Error(`openDatabase: cannot initialise ${file}: ${err.message}`, { cause: err });
   }
   return db;
+}
+
+/**
+ * How long this connection waits for another connection's write lock before a statement fails
+ * with SQLITE_BUSY. The default (5 s) is right for one statement inside a tool call, whose whole
+ * budget is 30 s; a background build holds the write lock for seconds at a time and raises it for
+ * its length, so the other session's rebuild is waited out instead of reported as "database is
+ * locked". Parking at a wait never blocks readers: they need no lock in WAL mode. It does block
+ * this process's event loop while it waits (SQLite's busy handler is synchronous), which is why
+ * the longer value is only used where a tool call is not waiting for it.
+ *
+ * @param {DatabaseSync} db
+ * @param {number} ms  milliseconds, an integer >= 1
+ * @returns {void}
+ */
+export function setBusyTimeout(db, ms) {
+  if (!Number.isInteger(ms) || ms < 1) {
+    throw new TypeError(`setBusyTimeout: "ms" must be an integer >= 1 (got ${JSON.stringify(ms)})`);
+  }
+  db.exec(`PRAGMA busy_timeout = ${ms}`);
 }
 
 /**

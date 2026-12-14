@@ -1,8 +1,10 @@
 import { test, describe, afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Indexer, shouldAutoIndex } from '../../src/index/indexer.mjs';
+import { fileURLToPath } from 'node:url';
+import { Indexer, shouldAutoIndex, ERROR_RETRY_ATTEMPTS } from '../../src/index/indexer.mjs';
 import { statSweep } from '../../src/index/sync.mjs';
 import { acquireLock } from '../../src/index/lock.mjs';
 import { readStatus, writeStatus } from '../../src/index/status.mjs';
@@ -14,6 +16,8 @@ import { PLUGIN_VERSION } from '../../src/version.mjs';
 import { PLUGIN, scratchDir, rmrf, writeProject, closeAll, touch, sleep, useScratchData, SAMPLE, BROKEN, git } from './_helpers.mjs';
 
 const data = useScratchData('data-indexer');
+// Holds the index's write lock from a separate process (tests/lock-holder.mjs).
+const LOCK_HOLDER = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'lock-holder.mjs');
 const indexers = [];
 const dirs = [];
 afterEach(async () => {
@@ -29,8 +33,8 @@ function project(name, files) {
   return dir;
 }
 
-function create(root, config = {}, workers = 2) {
-  const ix = new Indexer({ root, config, workers });
+function create(root, config = {}, workers = 2, options = {}) {
+  const ix = new Indexer({ root, config, workers, ...options });
   indexers.push(ix);
   return ix;
 }
@@ -106,6 +110,57 @@ describe('Indexer', () => {
     // The lock is held only while writing: after the build an idle instance must not
     // keep other sessions on the project read-only.
     assert.equal(fs.existsSync(lockPath(dir)), false, 'lock released once the build is over');
+  });
+
+  test('a background build rides out another session\'s write lock, stamps included', async () => {
+    // What happened to the Nexon index on 2026-12-14: the index was in 'error' and another
+    // connection held the write lock through the bulk load (DROP INDEX, ANALYZE), so the rebuild
+    // failed at the 5 s default before it started. The recovery path is the BACKGROUND build,
+    // which is what this test drives — a foreground buildAll does not exercise it.
+    const dir = project('ix-busy', { 'a.ts': SAMPLE, 'b.ts': SAMPLE });
+    const ix = create(dir, { minFilesToAutoIndex: 1 });
+    // A first build, then an index in 'error' whose last attempt is long past: the next refresh
+    // starts a background build.
+    await ix.buildAll({ force: true });
+    writeStatus(dir, { state: 'error', reason: 'build-failed', error: 'database is locked' });
+    const before = Number(ix.db.prepare("SELECT value FROM meta WHERE key = 'lastBuildAttemptAt'").get()?.value ?? 0);
+    // One file changes, so the rebuild has to write.
+    fs.writeFileSync(path.join(dir, 'a.ts'), `${SAMPLE}\nexport const later = 1;\n`);
+    const holder = spawn(process.execPath, [LOCK_HOLDER, dbPath(dir), '7000'], { stdio: ['ignore', 'pipe', 'inherit'] });
+    let exited = false;
+    holder.once('close', () => {
+      exited = true;
+    });
+    try {
+      await new Promise((resolve, reject) => {
+        holder.once('error', reject);
+        holder.stdout.once('data', (chunk) => (/locked/.test(String(chunk)) ? resolve() : reject(new Error(String(chunk)))));
+        holder.once('close', (code) => reject(new Error(`lock holder exited ${code}`)));
+      });
+      // Dispatches the background build; the call itself returns at once.
+      await ix.ensureFresh({ maxWaitMs: 1 });
+      // The build's first stamp needs the write lock too: it must be under the longer timeout.
+      const deadline = Date.now() + 20_000;
+      let stamped = before;
+      while (Date.now() < deadline && stamped === before) {
+        await sleep(100);
+        stamped = Number(ix.db.prepare("SELECT value FROM meta WHERE key = 'lastBuildAttemptAt'").get()?.value ?? 0);
+      }
+      assert.ok(stamped > before, 'the build got past its first stamp while the other session held the lock');
+      const ready = Date.now() + 20_000;
+      let st = readStatus(dir);
+      while (Date.now() < ready && st.state !== 'ready') {
+        await sleep(100);
+        st = readStatus(dir);
+      }
+      assert.equal(st.state, 'ready', 'the background build waited for the lock and finished');
+      assert.equal(st.error, null);
+    } finally {
+      if (!exited) {
+        holder.kill();
+        await new Promise((resolve) => holder.once('close', resolve));
+      }
+    }
   });
 
   test('ensureFresh builds in the background when the index is empty and auto-indexing allows it', async () => {
@@ -671,5 +726,98 @@ describe('Indexer', () => {
     const res = await ix.buildAll();
     assert.equal(res.state, 'ready');
     assert.equal(countFiles(ix.db), 1);
+  });
+
+  test('a failed build is retried without another call', async () => {
+    // The session that hit a busy database may never call codegraph again (the Nexon index sat
+    // in 'error' for 30+ minutes). The lock is held by a separate process for the first attempt.
+    const dir = project('ix-retry', { 'a.ts': SAMPLE, 'b.ts': SAMPLE });
+    const ix = create(dir, { minFilesToAutoIndex: 1 }, 2, { errorRetryMs: 300, writeBusyTimeoutMs: 300 });
+    await ix.buildAll({ force: true });
+    // A build with nothing to write never needs the database's write lock (both files are
+    // unchanged), so one file changes: the rebuild must write, meets the lock, and fails.
+    fs.writeFileSync(path.join(dir, 'a.ts'), `${SAMPLE}\nexport const later = 1;\n`);
+    // A build that fails inside #build writes 'error'; the refresh-level failures do not. A
+    // stale 'error' status makes the next refresh rebuild, which reaches the write lock: that is
+    // the failure this test needs.
+    writeStatus(dir, { state: 'error', reason: 'build-failed', error: 'database is locked' });
+    // Long enough that the lock cannot lapse while the build is still reaching its first write;
+    // the holder is killed as soon as the failure is on disk.
+    const holder = spawn(process.execPath, [LOCK_HOLDER, dbPath(dir), '20000'], { stdio: ['ignore', 'pipe', 'inherit'] });
+    let exited = false;
+    holder.once('close', () => {
+      exited = true;
+    });
+    await new Promise((resolve, reject) => {
+      holder.once('error', reject);
+      holder.stdout.once('data', (chunk) => (/locked/.test(String(chunk)) ? resolve() : reject(new Error(String(chunk)))));
+    });
+    // Nobody calls codegraph from here on. The background build hits the lock while it is still
+    // held, records 'error', and the retry after errorRetryMs heals it.
+    await ix.ensureFresh({ maxWaitMs: 0 });
+    const verdict = Date.now() + 20_000;
+    let st = readStatus(dir);
+    while (Date.now() < verdict && st.state !== 'error') {
+      await sleep(50);
+      st = readStatus(dir);
+    }
+    // The lock is released only now: releasing it earlier would let the failing build finish.
+    if (!exited) {
+      holder.kill();
+      await new Promise((resolve) => holder.once('close', resolve));
+    }
+    assert.equal(st.state, 'error', 'the failure was recorded');
+    const deadline = Date.now() + 20_000;
+    while (Date.now() < deadline && st.state !== 'ready') {
+      await sleep(100);
+      st = readStatus(dir);
+    }
+    assert.equal(st.state, 'ready', 'the failed build was retried without another call');
+    assert.equal(st.error, null);
+    assert.equal(countFiles(ix.db), 2);
+  });
+
+  test('without a call the retry stops after its cap, so a permanent failure does not spin forever', async () => {
+    // A permanent failure (here: the lock is never released) must not turn into a refresh every
+    // cool-down for as long as the session lives. The cap is only real if the retry path does not
+    // count as a model call -- ensureFresh would reset the counter on every attempt.
+    const dir = project('ix-retry-cap', { 'a.ts': SAMPLE, 'b.ts': SAMPLE });
+    const ix = create(dir, { minFilesToAutoIndex: 1 }, 2, { errorRetryMs: 120, writeBusyTimeoutMs: 30 });
+    await ix.buildAll({ force: true });
+    // 40 files: the 150 ms write-lock wait is spent inside the bulk load, so every attempt fails
+    // the same way and the cap is what stops the loop, not a lucky fast attempt.
+    for (let i = 0; i < 40; i += 1) {
+      fs.writeFileSync(path.join(dir, `bulk${i}.ts`), `export const bulk${i} = ${i};\n`);
+    }
+    writeStatus(dir, { state: 'error', reason: 'build-failed', error: 'database is locked' });
+    const holder = spawn(process.execPath, [LOCK_HOLDER, dbPath(dir), '60000'], { stdio: ['ignore', 'pipe', 'inherit'] });
+    let exited = false;
+    holder.once('close', () => {
+      exited = true;
+    });
+    try {
+      await new Promise((resolve, reject) => {
+        holder.once('error', reject);
+        holder.stdout.once('data', (chunk) => (/locked/.test(String(chunk)) ? resolve() : reject(new Error(String(chunk)))));
+      });
+      // Each attempt counts on the instance; the cap is what the test is about. One call starts
+      // the first failing build; after that nothing calls codegraph. An attempt costs several
+      // statements that each wait their timeout, so wait for the counter instead of a fixed sleep.
+      await ix.ensureFresh({ maxWaitMs: 0 });
+      const capped = Date.now() + 60_000;
+      while (Date.now() < capped && ix.retryAttempts < ERROR_RETRY_ATTEMPTS) {
+        await sleep(100);
+      }
+      assert.equal(ix.retryAttempts, ERROR_RETRY_ATTEMPTS, 'the retries ran up to the cap');
+      // A few more cool-downs: a counter that keeps climbing past the cap is the bug this guards.
+      await sleep(120 * 5);
+      assert.equal(ix.retryAttempts, ERROR_RETRY_ATTEMPTS, `no retry past the cap, got ${ix.retryAttempts}`);
+    } finally {
+      if (!exited) {
+        holder.kill();
+        await new Promise((resolve) => holder.once('close', resolve));
+      }
+    }
+    assert.equal(readStatus(dir).state, 'error');
   });
 });
