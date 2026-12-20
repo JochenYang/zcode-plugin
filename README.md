@@ -20,7 +20,7 @@
 | 插件 | 版本 | 说明 |
 |---|---|---|
 | `plugins/git-conventions` | 0.1.0 | 提交信息规范钩子：`PreToolUse` 在 git 运行前校验 `git commit` 写下的提交信息（标题格式与 50 字符上限、正文 `-` 列表与末尾 `Verified:` 行），不合规直接拒绝 |
-| `plugins/dev-workflow` | 0.11.0 | 日常开发流程：9 个 skill（含可选的 `grill-me` 逐题访谈与根治重复错误的 `correct`）+ `.devflow` / `docs/plans` 计划落盘 + 阻塞发现必须附已执行验证 + 多轮审查收敛协议 + `/handoff` 会话契约 + `SessionStart` 仓库快照 + 23 个专项子智能体自动安装到 `~/.zcode/agents`（它们用 codegraph 定位代码，需要同时启用 `codegraph`） |
+| `plugins/dev-workflow` | 0.12.0 | 日常开发流程：9 个 skill（含可选的 `grill-me` 逐题访谈与根治重复错误的 `correct`）+ `.devflow` / `docs/plans` 计划落盘 + 验收测试先写先冻结 + 阻塞发现必须附已执行验证 + 多轮审查收敛协议 + `/handoff` 会话契约 + `SessionStart` 仓库快照 + 回合结束前跑仓库检查脚本的 `Stop` 钩子 + 23 个专项子智能体自动安装到 `~/.zcode/agents`（它们用 codegraph 定位代码，需要同时启用 `codegraph`） |
 | `plugins/guardrails` | 0.2.1 | 确定性安全护栏：`PreToolUse` 硬拦不可逆命令与硬编码密钥，发布/部署/迁移转为确认弹窗（完全访问下不弹，硬拦不变） |
 | `plugins/websearch` | 0.2.1 | 独立网页搜索：零依赖 MCP server，AnySearch / Exa / Parallel / Bing 自动回退，每个引擎可免 Key 用免费额度、也可填自己的 Key；另带静态网页正文读取 |
 | `plugins/model-speed` | 0.1.0 | 在输入框显示当前模型输出速度（tokens/s），按会话区分，零依赖 extension |
@@ -68,7 +68,7 @@
 | Skill | 时机 | 产出 |
 |---|---|---|
 | `grill-me` | 用户说「grill me」「拷问我」「把我问清楚」 | 逐题访谈记录 `.devflow/<slug>/interview.md`：一次一题、每题带推荐答案、按决策依赖排序、能查代码的不问；共识与 OPEN 项供 `change-plan` 消费，不写计划 |
-| `change-plan` | 新功能/重构/复杂修复前 | 可执行计划 + `.devflow/<slug>.md`（任务级验收依据），有回归面时同时写 `docs/plans/<slug>.md`（Work items / Phases Gate / Test plan / Phase log）；有访谈记录时先读它，aligned 的决策不重问；几分钟能跑出答案的分叉先跑原型再定，不拿来问 |
+| `change-plan` | 新功能/重构/复杂修复前 | 可执行计划 + `.devflow/<slug>.md`（任务级验收依据），有回归面时同时写 `docs/plans/<slug>.md`（Work items / Phases Gate / Test plan / Frozen checks / Phase log）；行为改动先把验收测试当第一个 Work item 写好、确认它今天失败再冻结，实现阶段不得修改；有访谈记录时先读它，aligned 的决策不重问；几分钟能跑出答案的分叉先跑原型再定，不拿来问 |
 | `correct` | 同一类错误或审查意见第二次出现 | 在能生效的最高一层封死（架构 > 类型 / lint > 测试 > 规则），每个新检查都在旧错误上跑红一次；产出仓库改动与「规则 \| 由什么强制」表，不是又一段提醒文字 |
 | `debug` | bug/测试失败/构建失败 | 铁律：根因未明不提出修复；复现→取证→可证伪假设→根因→最小修复→回归验证，含 `git bisect`、跨层边界日志、连续 3 次失败即停；细则见 `references/` |
 | `test-changed` | 当前改动要验证 | 最小有效测试范围 + 证据记录 + 阶段 Gate 判定，并把 Test plan 结果与 Phase log 回写到持久计划 |
@@ -83,6 +83,7 @@
 - `SessionStart` 钩子（`startup` / `clear` / `compact`）自动注入分支、未提交文件数、最近 3 条提交、`.devflow/` 下活跃计划与 `.zcode/handoff.md` 摘要，省掉每次会话开头的多次 git 调用
 - `startup` 时另一条钩子自动同步 23 个专项子智能体到 `~/.zcode/agents`（ZCode 不加载插件目录内的 agent，必须复制出来；只装缺失、刷新它自己写过的文件、删掉它写过而插件已不再提供的文件，用户手改过的跳过）。子智能体的 `tools:` 是字面白名单——写错工具名等于没有这项能力；列了 `WebFetch` 的 agent 会连带获得宿主附带的只读 `mcp__web_reader__webReader`；列了 `Bash` 的 agent 反而拿不到 `Grep` / `Glob`（宿主只在 Bash 不可用时才注册这两个工具，搜索走 Bash 内置的 `grep` / `find`），所以正文按「有这两个工具就用，没有就走 `Bash`」写。子智能体的 `description` 是主模型判断何时派它的依据——列表里除了它只有名字和工具，Kimi 那套单独的触发字段在 ZCode 不生效——按「角色 + 触发语 + 与相近 agent 的分流 + 能力边界」写；内置的 `Explore` 与 `general-purpose` 不重复提供，代码侦察直接用内置 `Explore`
 - 派发子智能体时，一条 `PreToolUse` 钩子（匹配 `Agent` 工具）在主模型上下文里补一句回收提醒：返回后先抽查，实现类复跑并把条目标成已改未审，审查类把发现写进裁决文件，分析类先复现它结论依赖的那一步；缺上下文或跑偏用 `SendMessage` 续用而不是重开。它不拦截、无状态。子智能体在后台运行，`Agent` 工具在派发那一刻就返回，所以提醒只能放在派发时
+- 回合结束时，一条 `Stop` 钩子（`hooks/stop-run-check.mjs`）在仓库有检查脚本且工作树有改动时跑一遍：`DEVFLOW_CHECK_SCRIPT` → `scripts/check.sh` / `scripts/check` / `scripts/check.mjs` / `scripts/check.py`，首个命中的生效。失败就把输出的末尾作为原因拦下这次停止，让模型修到通过；同一回合只拦一次（续跑轮带 `stopHookActive` 直接放行），同一份失败 24 小时内不重复拦。子智能体会话、Plan mode、干净的工作树、没有检查脚本的仓库、钩子自身出错——一律放行。仓库没有检查脚本时它什么都不做
 - 23 个专项子智能体都带 codegraph 的两个工具（`codegraph_lookup`、`codegraph_map`）来定位代码与调用关系，正文里也写了先 codegraph 再 `grep`。**`tools:` 里出现 MCP 工具名就是硬性要求**：codegraph 没装、被禁用或它的服务没连上时，这 23 个子智能体都派不出去（宿主报 `Required MCP tool is not available in the parent MCP snapshot`），所以 0.8.0 起 dev-workflow 依赖 codegraph。要卸载 codegraph，先把 dev-workflow 回到 0.7.0，或删掉 23 个文件里 `tools:` 下的那两行
 - `/agents-sync [diff|export|install]` — 安装已是自动的，这里只用于：`diff` 对比本地与插件资产、`export` 把本地手改的 agent 推回仓库、`install` 强制覆盖重装
 

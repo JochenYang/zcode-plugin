@@ -45,6 +45,21 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "process",
+            "command": "node",
+            "args": [
+              "${ZCODE_PLUGIN_ROOT}/hooks/stop-run-check.mjs"
+            ],
+            "timeoutMs": 300000,
+            "statusMessage": "Running the repo check script before the turn ends"
+          }
+        ]
+      }
     ]
   }
 }

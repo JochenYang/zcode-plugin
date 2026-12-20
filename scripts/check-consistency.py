@@ -352,7 +352,11 @@ def check_skill_references():
         for ref in re.findall(r"`[^`\n]*references/([A-Za-z0-9._-]+\.md)`", text):
             if not any(os.path.isfile(os.path.join(d, "references", ref)) for d in skill_dirs):
                 missing.append(f"{owner}: {ref}")
-        for script in re.findall(r"scripts/([A-Za-z0-9._-]+\.(?:mjs|cjs|js|py|sh))", text):
+        # A script this plugin ships is always named with a directory in front of it
+        # (`<本 skill 目录>/scripts/x.mjs`, `skills/review/scripts/x.mjs`). A bare
+        # `scripts/check.sh` in prose is an example path in the user's repo: the match
+        # must be preceded by `/` to count as a reference to a bundled script.
+        for script in re.findall(r"(?<=/)scripts/([A-Za-z0-9._-]+\.(?:mjs|cjs|js|py|sh))", text):
             if not any(os.path.isfile(os.path.join(d, "scripts", script)) for d in skill_dirs):
                 missing.append(f"{owner}: {script}")
     check("skill references resolve", not missing, "; ".join(missing))
