@@ -62,7 +62,8 @@
 - `structure_comparison`：Round > 1 必填；`pass` 或 `warn + warnings_reviewed` 才可收敛，`fail` 不可收敛。
 - `context_not_read` / `status_inconsistent`：为 true 时必须附 `context_not_read_evidence` / `status_inconsistent_evidence`（缺失文件、矛盾的状态对）。
 - `manual_stop_count` / `manual_stop_retry_limit`：同轮手动停止达到上限时交用户；`manual_stop_count > 0` 时必须附 `manual_stop_reason`。
-- `reviewer_agent_id`（可选）：本轮 `reviewer` 的 agentId，下一轮用 `SendMessage` 续用同一个审查方。闸门脚本不读它；没有它就只能新派。
+- `reviewer_agent_id`（可选）：宿主支持续接时记录原审查方的标识，否则向新审查者交接范围和证据。闸门脚本不依赖宿主的工具名。
+- 每条发现使用非空且唯一的编号。同一问题复现时更新原记录的 `repeat_count`，不重复追加同一编号。轮次不得超过 `max_rounds`。
 
 ## 结构对比比什么
 

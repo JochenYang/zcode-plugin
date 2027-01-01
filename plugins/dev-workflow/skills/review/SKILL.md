@@ -21,7 +21,7 @@ when_to_use: 要检查代码改动、找潜在问题、评估能不能合并时�
 - 风险分级按改动内容，不按任务大小：认证、支付、密钥、迁移、CI workflow、公共 API 与不可逆数据操作按 high 走全量审查（必要时建议 `guard`）；文档、文案、开关后的增量改动按 low 只做必要检查。
 - 新增依赖或新抽象时，要求说明「为什么现有实现或平台原生能力不够」；答不上来就列为 finding。这类扩张是最常见的过度设计来源。
 - 每条 finding 标注 `introduced` 或 `pre-existing`（改动前就存在）；纯风格与诊断类标 `nit`，默认不计入阻塞项；项目没有 `REVIEW.md` 规定上限时最多报 5 条 nit。
-- 收敛：记录本次是第几轮；第 3 轮仍未收敛就停止并建议重新审视方案。首轮之后只审新增 diff；同类缺陷报类别与全部实例；已解决的 finding 不重复报。第二轮起用 `SendMessage` 续用首轮的 `reviewer`，保留它的上下文；只有换审查方（如加 `guard`）或它已经不在（跨会话、找不到 agentId）才新派。
+- 收敛：默认最多 3 轮。后续轮核对新增差异、历史未闭合项和受影响的回归路径。优先续用原审查方，宿主不能续用时把验收标准和证据交给独立审查者。
 - 发布前复核每条 finding（重新打开代码确认）；有条件时派独立子代理复核，复核不通过的条目直接丢弃。
 - 同一类审查意见反复出现时，改到源头：`AGENTS.md`、`REVIEW.md`、lint 规则或 skill。
 
@@ -29,12 +29,12 @@ when_to_use: 要检查代码改动、找潜在问题、评估能不能合并时�
 
 单轮低风险审查用上面的流程即可。进入第二轮，或改动为 high 风险时按本协议执行，细则见 `references/convergence-protocol.md`。
 
-- **角色分离**：高风险或多轮时必须派 `reviewer` subagent，只产出 findings 与证据；主会话逐条打开代码核实并写裁决；用户只在确认闸回答。主会话不得同时产出 findings 和写 decision；低风险单轮可一次完成，但要写明未使用独立审计方。
+- **角色分离**：高风险或多轮审查使用独立只读审查者。角色名不可用时用宿主支持的独立通用子智能体。只读审查者只返回发现与证据。仅获准管理流程的主会话可写下述状态和裁决。无法独立审查或无法记录时标明缺口，不宣称收敛。
 - **每轮状态文件**：`.devflow/<slug>/review-<round>.json`，记录 `round`、`max_rounds`、`findings[]`（id/severity/original_severity/decision/repeat_count/confirmed/verified_fixed）、`baseline_finding_ids`、`structure_comparison`、`context_not_read`、`status_inconsistent`、`manual_stop_count`、`clean_rounds`、`baseline_frozen`，另记 `reviewer_agent_id`（本轮 reviewer 的 agentId，下一轮用它续用；闸门脚本不读这个字段）。
 - **slug 与轮次**：`<slug>` 取自当前任务的 `change-plan`（`.devflow/<slug>.md`），没有计划时按 kebab-case 自拟一个；`<round>` 从 1 起每轮加一。写状态文件前确认 `.devflow/` 已在 `.gitignore`，否则它会被 `git add -A` 带进提交。
 - **裁决值**：`pending` / `accepted` / `rejected` / `downgraded` / `intentional`；每条 finding 必须有裁决，不能沉默携带。`accepted` 表示承诺修复，任何 accepted 未 `verified_fixed` 都算未闭合；不修的用 `intentional`（附理由）或 `rejected`。
 - **闸门顺序**（first-match-wins）：blocking 被驳回/降级/标 intentional 未确认 → 交用户；重复 finding → 交用户；Round > 1 结构对比未通过 → 交用户；上下文未读或状态不一致 → 交用户；手动停止达上限 → 交用户；连续干净轮 + 冻结基线 + 无未闭合条目 + 结构通过 → `converged`；`round ≥ max_rounds` → `stop_max_rounds`；其余 → `continue`。
-- **脚本**：`node "<本 skill 目录>/scripts/review-gate.mjs" ".devflow/<slug>/review-<round>.json"`。skill 目录用加载技能时给出的 Base directory；路径含反斜杠或空格时引号不能省，Git Bash 会吃掉未加引号的反斜杠。输出 `action`、`gate`、`open_items`、`blocking_open`、`blocking_total`。脚本会交叉校验 `clean_rounds ≤ round`、`baseline_finding_ids` 全部闭合、`new_blocking_count` 与 findings 推导一致；不一致即 `invalid_state`。没有 Node 时按同一顺序人工判定并写明「闸门为人工判定」。
+- **脚本**：以当前 review 的 SKILL.md 所在目录为基准找到 `scripts/review-gate.mjs`，以项目根目录为基准找到 `.devflow/<slug>/review-<round>.json`。用 `node "<脚本绝对路径>" "<状态文件绝对路径>"` 执行。退出码 0 只表示给出了判断，必须解析 JSON，只有 `action=converged` 表示收敛。无 Node、退出非零、缺少输出或状态非法时报告原因，禁止放行。
 - **clean_rounds 重置**：任何闸门 1–5 命中，或本轮有新 blocking，重置为 0；不得跨轮累计。
 - 收敛时输出边界声明：未覆盖范围、未验证假设、残余风险。
 
@@ -98,4 +98,4 @@ APPROVE / APPROVE_WITH_COMMENTS / REQUEST_CHANGES / NEEDS_SPECIALIST
 未覆盖范围 / 未验证假设 / 残余风险
 ```
 
-不要修改文件、提交或推送。
+作为只读审查方时不修改文件，不提交或推送。

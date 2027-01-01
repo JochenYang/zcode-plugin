@@ -20,7 +20,7 @@
 | 插件 | 版本 | 说明 |
 |---|---|---|
 | `plugins/git-conventions` | 0.1.0 | 提交信息规范钩子：`PreToolUse` 在 git 运行前校验 `git commit` 写下的提交信息（标题格式与 50 字符上限、正文 `-` 列表与末尾 `Verified:` 行），不合规直接拒绝 |
-| `plugins/dev-workflow` | 0.12.0 | 日常开发流程：9 个 skill（含可选的 `grill-me` 逐题访谈与根治重复错误的 `correct`）+ `.devflow` / `docs/plans` 计划落盘 + 验收测试先写先冻结 + 阻塞发现必须附已执行验证 + 多轮审查收敛协议 + `/handoff` 会话契约 + `SessionStart` 仓库快照 + 回合结束前跑仓库检查脚本的 `Stop` 钩子 + 23 个专项子智能体自动安装到 `~/.zcode/agents`（它们用 codegraph 定位代码，需要同时启用 `codegraph`） |
+| `plugins/dev-workflow` | 0.13.0 | 日常开发流程：9 个 skill（含可选的 `grill-me` 逐题访谈与根治重复错误的 `correct`）+ `.devflow` / `docs/plans` 计划落盘 + 验收测试先写先冻结 + 阻塞发现必须附已执行验证 + 多轮审查收敛协议 + `/handoff` 会话契约 + `SessionStart` 仓库快照 + 回合结束前跑仓库检查脚本的 `Stop` 钩子 + 23 个专项子智能体自动安装到 `~/.zcode/agents`（它们用 codegraph 定位代码，需要同时启用 `codegraph`） |
 | `plugins/guardrails` | 0.2.1 | 确定性安全护栏：`PreToolUse` 硬拦不可逆命令与硬编码密钥，发布/部署/迁移转为确认弹窗（完全访问下不弹，硬拦不变） |
 | `plugins/websearch` | 0.2.1 | 独立网页搜索：零依赖 MCP server，AnySearch / Exa / Parallel / Bing 自动回退，每个引擎可免 Key 用免费额度、也可填自己的 Key；另带静态网页正文读取 |
 | `plugins/model-speed` | 0.1.0 | 在输入框显示当前模型输出速度（tokens/s），按会话区分，零依赖 extension |
@@ -62,6 +62,8 @@
 - 「英文祈使」无法机械判定，只检查首字母小写。
 
 ## dev-workflow
+
+Windows 用户可按[开发技能同步说明](docs/dev-workflow-sync.md)将 ZCode 已安装的技能同步到 Nexon 和 Codex 各自的用户目录。同步不包含插件命令和钩子。
 
 9 个 flow skill 覆盖开发生命周期，合适时机自动触发，也可输入 `/` 从「技能」分组手动选用；`grill-me` 只在用户主动要求时用，`correct` 只在同一类错误出现第二次时用：
 

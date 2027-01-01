@@ -139,6 +139,14 @@ CASES = [
 
 # (label, argv, a fragment the error list must contain)
 INVALID = [
+    ("a null root reports a validation failure", [None], "state must be an object"),
+    ("a duplicate finding cannot shadow a baseline item",
+     [state(findings=[finding("F1", **P1), finding("F1", **P1)],
+            baseline_finding_ids=["F1"])], "duplicate finding id"),
+    ("a review cannot converge past the maximum round",
+     [state(round=4)], "round cannot exceed max_rounds"),
+    ("a whitespace finding id is rejected",
+     [state(findings=[finding("  ", **P1)])], "id required"),
     ("new_blocking_count that disagrees with the findings is rejected",
      [state(findings=[finding("F1", **{**P1, "verified_fixed": False})])], "new_blocking_count mismatch"),
     ("a frozen baseline may only list closed findings",

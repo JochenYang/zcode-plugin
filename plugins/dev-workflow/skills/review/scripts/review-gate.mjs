@@ -16,6 +16,7 @@ try {
   fail([`cannot read state: ${err.message}`]);
 }
 
+if (!state || typeof state !== "object" || Array.isArray(state)) fail(["state must be an object"]);
 const errors = [];
 const isCount = (v) => Number.isInteger(v) && v >= 0;
 const isBool = (v) => typeof v === "boolean";
@@ -27,19 +28,23 @@ const round = state.round;
 const maxRounds = state.max_rounds;
 if (!isCount(round) || round < 1) errors.push("round must be an integer >= 1");
 if (!isCount(maxRounds) || maxRounds < 1) errors.push("max_rounds must be an integer >= 1");
+if (isCount(round) && isCount(maxRounds) && round > maxRounds) errors.push("round cannot exceed max_rounds");
 
 const findings = Array.isArray(state.findings) ? state.findings : [];
 if (!Array.isArray(state.findings)) errors.push("findings must be an array");
 
 const decisions = new Set(["pending", "accepted", "rejected", "downgraded", "intentional"]);
 const severities = new Set(["P0", "P1", "P2", "P3"]);
+const findingIds = new Set();
 
 for (const [i, f] of findings.entries()) {
   if (!f || typeof f !== "object" || Array.isArray(f)) {
     errors.push(`findings[${i}] must be an object`);
     continue;
   }
-  if (typeof f.id !== "string" || f.id.length === 0) errors.push(`findings[${i}].id required`);
+  if (typeof f.id !== "string" || !f.id.trim()) errors.push(`findings[${i}].id required`);
+  else if (findingIds.has(f.id.trim())) errors.push(`duplicate finding id: ${f.id}`);
+  else findingIds.add(f.id.trim());
   if (!severities.has(f.severity)) errors.push(`findings[${i}].severity must be P0-P3`);
   if (!decisions.has(f.decision)) errors.push(`findings[${i}].decision invalid`);
   if (f.original_severity !== undefined && !severities.has(f.original_severity)) {

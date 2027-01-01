@@ -20,7 +20,7 @@ Personal ZCode plugin marketplace. Each plugin lives in its own directory follow
 | Plugin | Version | Description |
 |---|---|---|
 | `plugins/git-conventions` | 0.1.0 | Commit message guard: a `PreToolUse` hook validates the message a `git commit` writes before git runs (subject format and the 50-character limit, body as `-` bullets ending with a `Verified:` line) and denies a non-compliant one |
-| `plugins/dev-workflow` | 0.12.0 | Development flow: 9 skills (including the optional `grill-me` interview and `correct`, which closes a repeated mistake at its source) + `.devflow` / `docs/plans` plan files + acceptance tests written first and frozen + blocking findings must carry an executed verification + a gated multi-round review protocol + `/handoff` session contract + a `SessionStart` repo snapshot + a `Stop` hook that runs the repo's check script before a turn ends + 23 specialist subagents auto-installed into `~/.zcode/agents` (they locate code with codegraph, so enable `codegraph` too) |
+| `plugins/dev-workflow` | 0.13.0 | Development flow: 9 skills (including the optional `grill-me` interview and `correct`, which closes a repeated mistake at its source) + `.devflow` / `docs/plans` plan files + acceptance tests written first and frozen + blocking findings must carry an executed verification + a gated multi-round review protocol + `/handoff` session contract + a `SessionStart` repo snapshot + a `Stop` hook that runs the repo's check script before a turn ends + 23 specialist subagents auto-installed into `~/.zcode/agents` (they locate code with codegraph, so enable `codegraph` too) |
 | `plugins/guardrails` | 0.2.1 | Deterministic safety hooks: `PreToolUse` gates that block irreversible commands and hardcoded credentials, and route deploys to a prompt; the prompt tier steps aside in full access mode, the blocks never do |
 | `plugins/websearch` | 0.2.1 | Standalone web search: a zero-dependency MCP server chaining AnySearch, Exa, Parallel and Bing with automatic fallback, plus a static page reader. Keyless by default, per-engine keys optional |
 | `plugins/model-speed` | 0.1.0 | Show current model output speed (tok/s) in the composer, per session, zero-dependency extension |
@@ -62,6 +62,8 @@ Stops a non-compliant commit message before git records it. A `PreToolUse` hook 
 - "English imperative" cannot be checked mechanically; only the lowercase first letter is.
 
 ## dev-workflow
+
+On Windows, the [skill sync guide (Chinese)](docs/dev-workflow-sync.md) covers mirroring the installed ZCode skills into the Nexon and Codex user directories. Plugin commands and hooks stay in ZCode.
 
 9 flow skills covering the development lifecycle. They fire automatically when appropriate, or can be picked manually from the Skills group by typing `/`; `grill-me` is used only when the user asks for it, `correct` only when the same mistake shows up a second time:
 
